@@ -134,7 +134,8 @@ namespace CebelcaAPI
         
         var responseString = await response.Content.ReadAsStringAsync();
         _logger.LogInformation("response: {response}", responseString);
-        response.EnsureSuccessStatusCode();
+        if (!response.IsSuccessStatusCode)
+          throw new CebelcaApiException(response.StatusCode, responseString);
         return responseString;
 
       }
