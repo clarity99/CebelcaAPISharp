@@ -548,13 +548,22 @@ namespace CebelcaAPI
           { "dateto", "" },
         };
         var ret = await APICall("invoice-sent", "select-all-by", values, logResponseBody: false);
-        var json = JArray.Parse(ret);
+        // The listing holds other documents' amounts, dates and partners: never put it in an exception
+        // message, which callers log.
+        JArray json;
+        try
+        {
+          json = JArray.Parse(ret);
+        }
+        catch (Newtonsoft.Json.JsonException)
+        {
+          throw new Exception($"Unexpected Cebelca invoice listing response on page {page} (not a JSON array).");
+        }
         if (!json.Any() || !json[0].Any())
           break;
-        var retname = (json[0][0] as JObject).Properties().First().Name;
-        if (retname != "id")
-          throw new Exception("Error from api: " + ret);
-        var batch = json[0].Select(CebInvoice.FromCebelcaJson).ToList();
+        if (!(json[0] is JArray rows) || rows.Any(row => !(row is JObject o) || o["id"] == null))
+          throw new Exception($"Unexpected Cebelca invoice listing response on page {page} (rows without id).");
+        var batch = rows.Select(CebInvoice.FromCebelcaJson).ToList();
         if (batch.Count == 0)
           break;
         all.AddRange(batch);
