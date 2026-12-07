@@ -173,7 +173,13 @@ namespace CebelcaAPI
         var responseString = await response.Content.ReadAsStringAsync();
         _logger.LogInformation("response: {response}", responseString);
         if (!response.IsSuccessStatusCode)
-          throw new CebelcaApiException(response.StatusCode, responseString);
+        {
+          var error = new CebelcaApiException(response.StatusCode, responseString);
+          if (error.IsDuplicateInvoiceNumber)
+            throw error;
+          // Every other failure keeps the runtime's own exception, which carries HttpRequestException.StatusCode.
+          response.EnsureSuccessStatusCode();
+        }
         return responseString;
 
       }
