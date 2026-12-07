@@ -158,7 +158,7 @@ namespace CebelcaAPI
       }
 
     }
-    private async Task<string> APICall(string region, string method, Dictionary<string, string> postvalues, string method2 = null)
+    private async Task<string> APICall(string region, string method, Dictionary<string, string> postvalues, string method2 = null, bool logResponseBody = true)
     {
       using (var client = new HttpClient())
       {
@@ -171,8 +171,19 @@ namespace CebelcaAPI
         var response = await client.PostAsync(url, content);
         
         var responseString = await response.Content.ReadAsStringAsync();
-        _logger.LogInformation("response: {response}", responseString);
-        response.EnsureSuccessStatusCode();
+        if (logResponseBody)
+          _logger.LogInformation("response: {response}", responseString);
+        else
+          // Bulk listings carry other documents' amounts, dates and partners; log only their shape.
+          _logger.LogInformation("response: HTTP {StatusCode}, {Length} characters (body not logged)", (int)response.StatusCode, responseString.Length);
+        if (!response.IsSuccessStatusCode)
+        {
+          var error = new CebelcaApiException(response.StatusCode, responseString);
+          if (error.IsDuplicateInvoiceNumber)
+            throw error;
+          // Every other failure keeps the runtime's own exception, which carries HttpRequestException.StatusCode.
+          response.EnsureSuccessStatusCode();
+        }
         return responseString;
 
       }
@@ -536,18 +547,28 @@ namespace CebelcaAPI
           { "datefrom", "" },
           { "dateto", "" },
         };
-        var ret = await APICall("invoice-sent", "select-all-by", values);
-        var json = JArray.Parse(ret);
+        var ret = await APICall("invoice-sent", "select-all-by", values, logResponseBody: false);
+        // The listing holds other documents' amounts, dates and partners: never put it in an exception
+        // message, which callers log.
+        JArray json;
+        try
+        {
+          json = JArray.Parse(ret);
+        }
+        catch (Newtonsoft.Json.JsonException)
+        {
+          throw new Exception($"Unexpected Cebelca invoice listing response on page {page} (not a JSON array).");
+        }
         if (!json.Any() || !json[0].Any())
           break;
-        var retname = (json[0][0] as JObject).Properties().First().Name;
-        if (retname != "id")
-          throw new Exception("Error from api: " + ret);
-        var batch = json[0].Select(CebInvoice.FromCebelcaJson).ToList();
+        if (!(json[0] is JArray rows) || rows.Any(row => !(row is JObject o) || o["id"] == null))
+          throw new Exception($"Unexpected Cebelca invoice listing response on page {page} (rows without id).");
+        var batch = rows.Select(CebInvoice.FromCebelcaJson).ToList();
         if (batch.Count == 0)
           break;
         all.AddRange(batch);
       }
+      _logger.LogInformation("Cebelca invoice listing returned {Count} documents", all.Count);
       return all;
     }
 
